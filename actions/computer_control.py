@@ -474,7 +474,7 @@ def _screen_find(description: str) -> tuple[int, int] | None:
         w, h  = pyautogui.size()
         img   = pyautogui.screenshot()
         buf   = io.BytesIO()
-        img.save(buf, format="PNG")
+        img.convert("RGB").save(buf, format="JPEG", quality=80)
         image_bytes = buf.getvalue()
 
         prompt = (
@@ -486,7 +486,7 @@ def _screen_find(description: str) -> tuple[int, int] | None:
 
         from core import gemini
         response = gemini.call(
-            [gtypes.Part.from_bytes(data=image_bytes, mime_type="image/png"), prompt],
+            [gtypes.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"), prompt],
             tier=gemini.FAST, timeout_ms=20_000,
         )
         if response is None:

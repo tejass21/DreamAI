@@ -1177,16 +1177,69 @@ def _unknown_action(action: str) -> str:
 
 def _focus_native_browser(browser: str | None) -> bool:
     """Bring an already-running native browser window to the foreground."""
-    from core import screenact
+    from core import screenact, screenview
+    from actions import computer_control as cc
+
     candidates = [browser] if browser else ["chrome", "msedge", "edge", "brave", "firefox", "opera", "vivaldi"]
     for name in candidates:
         if not name:
             continue
         act = screenact.focus_app(name)
         if act.ok:
-            time.sleep(0.25)
+            time.sleep(0.3)
             return True
+
+    # Fallback: check open window titles via screenview and activate via WScript/osascript
+    try:
+        wins = screenview.all_windows()
+        for app_name, title in wins:
+            low = f"{app_name} {title}".lower()
+            if any(c.lower() in low for c in candidates if c):
+                cc._focus_window(title or app_name)
+                time.sleep(0.3)
+                return True
+    except Exception:
+        pass
     return False
+
+
+def _click_via_screenview(target: str) -> str | None:
+    """Try finding & clicking `target` via local accessibility tree / OCR."""
+    try:
+        from core import screenview, screenact
+        view = screenview.look(budget_s=1.2, allow_ocr=True)
+        if view.source == "self" or not view.elements:
+            return None
+        needle = target.lower().strip()
+        words = [w for w in needle.split() if len(w) > 1]
+        best_el = None
+        best_score = 0
+        for el in view.elements:
+            label = f"{el.name} {el.value}".strip().lower()
+            if not label or not el.enabled:
+                continue
+            if needle == label:
+                score = 100
+            elif needle in label:
+                score = 80
+            elif words and all(w in label for w in words):
+                score = 60
+            else:
+                continue
+            if el.role in ("button", "link", "menuitem", "tab", "textbox", "combobox"):
+                score += 10
+            if score > best_score:
+                best_score = score
+                best_el = el
+        if best_el is not None:
+            act = screenact.click(best_el)
+            if act.ok:
+                return outcome.done(
+                    "browser_control", action="click", target=target, method="accessibility"
+                )
+    except Exception:
+        pass
+    return None
 
 
 def _act_on_native_browser(action: str, params: dict, browser: str | None) -> str | None:
@@ -1215,6 +1268,9 @@ def _act_on_native_browser(action: str, params: dict, browser: str | None) -> st
         target = (params.get("description") or params.get("text") or "").strip()
         if not target:
             return outcome.failed("browser_control", f"'{action}' requires a description or text")
+        sv_res = _click_via_screenview(target)
+        if sv_res is not None:
+            return sv_res
         coords = cc._screen_find(target)
         if not coords:
             return outcome.failed(
