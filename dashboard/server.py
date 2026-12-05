@@ -442,11 +442,11 @@ def _ensure_network_access(*ports: int) -> None:
                           "until this is done: Windows has block rules for "
                           + ", ".join(sorted({n for n, _ in blocked}))
                           + " which override every allow rule.")
-                    print("[Dashboard] Either restart JARVIS and accept the "
+                    print("[Dashboard] Either restart Dream and accept the "
                           "prompt, or delete those rules in Windows Defender "
                           "Firewall > Inbound Rules.")
                 else:
-                    print("[Dashboard] Phone connections may fail until JARVIS "
+                    print("[Dashboard] Phone connections may fail until Dream "
                           "is run as Administrator.")
         except Exception as e:
             print(f"[Dashboard] Firewall setup error: {e}")
@@ -1308,5 +1308,5 @@ class DashboardServer:
         _probe.close()
 
         print(f"[Dashboard] {self.get_url()}")
-        print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
+        print("[Dashboard] Press 'Remote Control' in Dream UI to get the QR code.")
         await uvicorn.Server(cfg).serve()
