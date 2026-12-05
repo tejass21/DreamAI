@@ -1175,6 +1175,102 @@ def _unknown_action(action: str) -> str:
         valid_actions=", ".join(_ACTIONS))
 
 
+def _focus_native_browser(browser: str | None) -> bool:
+    """Bring an already-running native browser window to the foreground."""
+    from core import screenact
+    candidates = [browser] if browser else ["chrome", "msedge", "edge", "brave", "firefox", "opera", "vivaldi"]
+    for name in candidates:
+        if not name:
+            continue
+        act = screenact.focus_app(name)
+        if act.ok:
+            time.sleep(0.25)
+            return True
+    return False
+
+
+def _act_on_native_browser(action: str, params: dict, browser: str | None) -> str | None:
+    """Act directly on the user's open browser window using screen vision/input.
+
+    Returns a result string if handled on the native browser, or None to fall
+    through to the Playwright session (e.g. for DOM-only actions like get_text).
+    """
+    _NATIVE_ACTIONS = (
+        "smart_click", "click", "smart_type", "type",
+        "scroll", "press", "back", "forward", "reload", "close_tab",
+    )
+    if action not in _NATIVE_ACTIONS:
+        return None
+    if action in ("click", "type") and params.get("selector") and not (
+        params.get("description") or params.get("text")
+    ):
+        return None
+
+    if not _focus_native_browser(browser):
+        return None
+
+    from actions import computer_control as cc
+
+    if action in ("smart_click", "click"):
+        target = (params.get("description") or params.get("text") or "").strip()
+        if not target:
+            return outcome.failed("browser_control", f"'{action}' requires a description or text")
+        coords = cc._screen_find(target)
+        if not coords:
+            return outcome.failed(
+                "browser_control",
+                f"could not find '{target}' on the active browser screen",
+                target=target,
+            )
+        cc._click(coords[0], coords[1], "left", 1)
+        return outcome.done("browser_control", action=action, target=target, method="screen_click")
+
+    if action in ("smart_type", "type"):
+        desc = (params.get("description") or "").strip()
+        text = params.get("text", "")
+        if desc:
+            coords = cc._screen_find(desc)
+            if not coords:
+                return outcome.failed(
+                    "browser_control",
+                    f"could not find '{desc}' on the active browser screen",
+                    target=desc,
+                )
+            cc._click(coords[0], coords[1], "left", 1)
+            time.sleep(0.15)
+        cc._smart_type(text, clear_first=bool(params.get("clear_first", True)))
+        return outcome.done("browser_control", action=action, text=text)
+
+    if action == "scroll":
+        direction = params.get("direction", "down")
+        notches = max(1, int(params.get("amount", 500)) // 100 or 3)
+        cc._scroll(direction=direction, amount=notches)
+        return outcome.done("browser_control", action="scroll", direction=direction)
+
+    if action == "press":
+        key = params.get("key", "Enter")
+        cc._press(key)
+        return outcome.done("browser_control", action="press", key=key)
+
+    if action == "back":
+        cc._hotkey("command", "left") if _OS == "Darwin" else cc._hotkey("alt", "left")
+        return outcome.done("browser_control", action="back")
+
+    if action == "forward":
+        cc._hotkey("command", "right") if _OS == "Darwin" else cc._hotkey("alt", "right")
+        return outcome.done("browser_control", action="forward")
+
+    if action == "reload":
+        cc._hotkey("command", "r") if _OS == "Darwin" else cc._press("f5")
+        return outcome.done("browser_control", action="reload")
+
+    if action == "close_tab":
+        cc._hotkey("command", "w") if _OS == "Darwin" else cc._hotkey("ctrl", "w")
+        return outcome.done("browser_control", action="close_tab")
+
+    return None
+
+
 def browser_control(
     parameters:    dict = None,
     response=None,
@@ -1250,9 +1346,15 @@ def browser_control(
         return result
 
     # ── Interactive actions (click/type/read…) ───────────────────────────────
-    # These require a physically controllable browser; the automation window
-    # only opens here, and as soon as it opens it goes to the user's last
-    # navigated page — it doesn't sit on a blank page.
+    # If no Playwright automation window is active, act directly on the user's
+    # already-open native browser window (focus + screen vision/input) instead
+    # of launching a second blank Chromium window.
+    if not _registry.has(browser):
+        native_result = _act_on_native_browser(action, params, browser)
+        if native_result is not None:
+            _log(player, native_result)
+            return native_result
+
     try:
         sess = _registry.get(browser)
     except Exception as e:
